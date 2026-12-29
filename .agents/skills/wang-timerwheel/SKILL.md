@@ -1,32 +1,28 @@
 ---
 name: wang-timerwheel
-description: "Schedule deterministic bounded timer IDs with a tick-based wheel."
+description: "Schedule deterministic bounded timing-wheel events with exact scoped generation tickets and a caller clock."
 ---
 
 <!-- wang-library-agent-skill:v1 -->
 # wang-timerwheel
 
-Use the exact package API, not a guessed standard-library equivalent.
-
-- Package: `wang-timerwheel`, manifest version `0.1.0`, entry `src/lib.wang`.
-- Source revision: `ae52ef7b519fed4ac38548cc1ebb988a0b644a8d` (reviewed source, not a release tag).
-- Catalog source evidence: `not catalogued (not a runtime proof)` (historical proof may differ from the source revision).
-- Declared dependency aliases: none. Preserve a checked lock and the configured shared cache.
-- Read `wang.toml`, `src/lib.wang`, and `README.md` before implementing a consumer; exact signatures and limitations live there. Relative imports are case-sensitive.
-- For a new consumer, the named-ref descriptor is `timerwheel = { git = "https://github.com/neko233-com/wang-timerwheel", branch = "main" }` under `[dependencies]`. Verify the resolved commit against the source you reviewed and retain its exact lock. Import with `import timerwheel;`. Do not silently update an existing lock.
+- Package: wang-timerwheel, manifest version 0.1.0, entry src/lib.wang. Source revision: cf049b62b12fd1cb22058b91e278be4a120fe90b (exact reviewed source, not a release tag).
+- No dependency aliases. Consume explicit Git source with a retained exact lock; example dependency descriptor: timerwheel = { git = "https://github.com/neko233-com/wang-timerwheel", branch = "main" }. Verify resolved commit. Never silently update an existing lock.
+- Read README.md / README-CN.md and src/lib.wang before consumption. Current public API is intentionally a breaking source-level migration from the former scan-based Add/Cancel(id)/AdvanceTicks/AdvanceMs.
 
 ## Choose the API
 
-`New`, `Add`, `Cancel`, `Pending`, `AdvanceTicks`, `AdvanceMs`
-
-- Use explicit tick duration and advance monotonically; handle cancel and due IDs in deterministic order.
+- New(scope,tickMs,maxPending,maxNodes,maxBatch) creates lazy private pools; choose a generation-unique nonempty scope, positive explicit budgets; check Stats().Valid.
+- DelayMsToTicks converts nonnegative delay milliseconds using checked ceil; ScheduleOnce, ScheduleFixedRate, ScheduleFixedDelay accept positive integer ticks. Keep exact successful Scope and Ticket, even when labels duplicate.
+- Reschedule(scope,ticket,delayTicks) preserves live identity/mode, changes due relative to the current observation, preflights node capacity; unchanged due is no-op. Cancel(scope,ticket) exact scope/index/generation, not label scan.
+- AdvanceTo(targetTick,maxEvents) supplies monotonic absolute caller clock. On MoreDue, continue same or later observation with bounded batch. Handle terminal periodic TickOverflow/NodeCapacity event explicitly. Fixed rate catches up; fixed delay from observation skips missed periods. Pending and Stats expose actual live/high-water counts. NodeProbes counts min-search visits only.
 
 ## Boundaries
 
-- Single-owner timer data structure, not wall-clock scheduling, background tasks or distributed timers.
+- Single-owner pure Wang data structure. No background threads, hidden wall-clock, network, callback invocation, concurrent access, runtime coroutine integration or persistence. Scope uniqueness is caller contract, not authentication; same-scope reuse across wheels unsupported. Raw numeric tickets can repeat across distinct wheel scopes.
+- Sparse radix-16 hierarchy (16 levels, bounded sibling search), direct numeric slot/index/generation and path pruning, FIFO same deadline, lazy pooled reuse. No empty tick sweep, no linear Map, no allocation by logical duration. Per-scope record and working set/batch limits explicit; no claim recoverable platform OOM, real large-disk/throughput proof, general native runtime built-in or all platforms. Top-level classes only, checked owner receiver mutations.
+- Actual Mac arm64 Wang 1.0.10 compiler SHA256 286b2568e9837d3766715da2d1a9071a1aa927de1b814fcd240b52eb22fe1ec8, CWANG=0 strict and source VM/WBC/native 8/8 each; virtual near-int64 32-timer example 861 actual minimum-node probes, 0 active nodes/timers after drain. See README evidence.
 
 ## Local validation
 
-- Start with `wang check .`; run only the affected existing test group(s): `tests/TimerWheel.test.wang`.
-- Example from repo root: `wang test tests/TimerWheel.test.wang --strict -j 1` and `wang test tests/TimerWheel.test.wang --strict --native -j 1`. These are commands, not new verification receipts. Use only the changed test group during development; use explicit synthetic/local service fixtures and remove only owned scratch processes/files.
-- If the checked compiler or dependency rejects older syntax, migrate intentionally with tests; never disable ownership to hide a diagnostic. Do not claim TLS, live service, platform or production acceptance beyond actual evidence.
+- CWANG=0 wang check .; only affected tests/TimerWheel.test.wang --strict -j 1, --wbc and --native supported scope separately. CWANG=0 wang run examples/VirtualJump.wang. Never retry with hosted CWANG=1 or fake a native platform gate. Use tiny synthetic clocks and bounded actual events; never create huge files or one OS worker per timer.
