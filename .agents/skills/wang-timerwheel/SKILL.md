@@ -7,7 +7,7 @@ description: "Schedule deterministic bounded timing-wheel events with exact scop
 # wang-timerwheel
 
 - Package: wang-timerwheel, manifest version 0.1.0, entry src/lib.wang. Source revision: cf049b62b12fd1cb22058b91e278be4a120fe90b (exact reviewed source, not a release tag).
-- No dependency aliases. Consume explicit Git source with a retained exact lock; example dependency descriptor: timerwheel = { git = "https://github.com/neko233-com/wang-timerwheel", branch = "main" }. Verify resolved commit. Never silently update an existing lock.
+- No dependency aliases. Consume explicit Git source with a retained exact lock; example dependency descriptor: ExternalTimerWheel = { git = "https://github.com/neko233-com/wang-timerwheel", branch = "main" }. Use `import ExternalTimerWheel;`; this exact PascalCase dependency alias is distinct from the compiler-owned canonical `TimerWheel` import. Keep the existing distribution/package name `wang-timerwheel` and exact Git URL/commit. Verify resolved commit. Never silently update an existing lock.
 - Read README.md / README-CN.md and src/lib.wang before consumption. Current public API is intentionally a breaking source-level migration from the former scan-based Add/Cancel(id)/AdvanceTicks/AdvanceMs.
 
 ## Choose the API
@@ -21,7 +21,7 @@ description: "Schedule deterministic bounded timing-wheel events with exact scop
 
 - Single-owner pure Wang data structure. No background threads, hidden wall-clock, network, callback invocation, concurrent access, runtime coroutine integration or persistence. Scope uniqueness is caller contract, not authentication; same-scope reuse across wheels unsupported. Raw numeric tickets can repeat across distinct wheel scopes.
 - Sparse radix-16 hierarchy (16 levels, bounded sibling search), direct numeric slot/index/generation and path pruning, FIFO same deadline, lazy pooled reuse. No empty tick sweep, no linear Map, no allocation by logical duration. Per-scope record and working set/batch limits explicit; no claim recoverable platform OOM, real large-disk/throughput proof, general native runtime built-in or all platforms. Top-level classes only, checked owner receiver mutations.
-- Actual Mac arm64 Wang 1.0.10 compiler SHA256 286b2568e9837d3766715da2d1a9071a1aa927de1b814fcd240b52eb22fe1ec8, CWANG=0 strict and source VM/WBC/native 8/8 each; virtual near-int64 32-timer example 861 actual minimum-node probes, 0 active nodes/timers after drain. See README evidence.
+- Actual Mac arm64 Wang 1.0.10 compiler SHA256 286b2568e9837d3766715da2d1a9071a1aa927de1b814fcd240b52eb22fe1ec8, CWANG=0 strict and source VM/WBC/native 8/8 each; virtual near-int64 32-timer example 861 actual minimum-node probes, 0 active nodes/timers after drain. See README evidence. PascalCase consumer-only follow-up source/WBC/native 8/8 each on exact compiler 616b2be56a96a984b0030d12a108f9f30ce8451371cd9a71d641bc66603c0e2b, source body unchanged.
 
 ## Local validation
 

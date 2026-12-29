@@ -6,10 +6,12 @@ A deterministic, single-owner sparse hierarchical timing wheel in Wang. No threa
 
 ## API
 
+Use `[dependencies] ExternalTimerWheel = { git = "https://github.com/neko233-com/wang-timerwheel", branch = "main" }` (as a key inside the section) with an exact reviewed lock; it is distinct from the compiler-owned canonical `TimerWheel` import. Retain the package/delivery name `wang-timerwheel`.
+
 ```wang
-import timerwheel;
+import ExternalTimerWheel;
 fn main() {
-    const wheel = timerwheel.New("scene-1-generation-1", 10, 32, 512, 8);
+    const wheel = ExternalTimerWheel.New("scene-1-generation-1", 10, 32, 512, 8);
     const first = wheel.ScheduleOnce("effect", 3);
     Assert(first.Ok);
     const repeat = wheel.ScheduleFixedRate("pulse", 2, 5);
@@ -49,7 +51,7 @@ The old fixed-slot `New(slotCount,tickMs)`, `Add(w,id,delayMs)`, `Cancel(w,id)`,
 
 ## Actual verification
 
-With Wang 1.0.10 compiler SHA-256 `286b2568e9837d3766715da2d1a9071a1aa927de1b814fcd240b52eb22fe1ec8`, explicit `CWANG=0`, Mac arm64: strict check, source VM/WBC/native **8/8 each**. Includes equal deadline FIFO, duplicate label distinct ticket, cancellation and stale-generation reuse, two independent scopes with same ticket integer, conservative reschedule rejection, pending/slot/node caps, fixed-rate catchup/fixed-delay, explicit periodic node/overflow retirement, 32 tiny timers and a virtual jump near `int64` maximum. `examples/VirtualJump.wang` actual 32 timers: 49 live sparse nodes, 861 node probes over four 8-event batches, 0 active timers/nodes after drain (49 node/32 timer slots retained for reuse). Genuine operation counts, not real TB data or throughput. No Linux/Windows physical or scheduler/native-runtime built-in integration claim.
+With Wang 1.0.10 compiler SHA-256 `286b2568e9837d3766715da2d1a9071a1aa927de1b814fcd240b52eb22fe1ec8`, explicit `CWANG=0`, Mac arm64: strict check, source VM/WBC/native **8/8 each**. Includes equal deadline FIFO, duplicate label distinct ticket, cancellation and stale-generation reuse, two independent scopes with same ticket integer, conservative reschedule rejection, pending/slot/node caps, fixed-rate catchup/fixed-delay, explicit periodic node/overflow retirement, 32 tiny timers and a virtual jump near `int64` maximum. `examples/VirtualJump.wang` actual 32 timers: 49 live sparse nodes, 861 node probes over four 8-event batches, 0 active timers/nodes after drain (49 node/32 timer slots retained for reuse). Genuine operation counts, not real TB data or throughput. No Linux/Windows physical or scheduler/native-runtime built-in integration claim. PascalCase consumer-only follow-up compiler SHA-256 `616b2be56a96a984b0030d12a108f9f30ce8451371cd9a71d641bc66603c0e2b`: strict and VM/WBC/native 8/8 each, same operation-count probe. Source body unchanged.
 
 ```sh
 CWANG=0 wang check .

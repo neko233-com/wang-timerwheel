@@ -1,6 +1,6 @@
-import "../src/lib.wang" as tw;
+import "../src/lib.wang" as TimerWheel;
 fn main(){
-    const w=tw.New("metric-wheel",1,32,512,8);
+    const w=TimerWheel.New("metric-wheel",1,32,512,8);
     for i in 0..32{
         const s=w.ScheduleOnce("timer",(i as int64)+1);
         Assert(s.Ok);

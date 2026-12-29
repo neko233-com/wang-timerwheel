@@ -1,6 +1,6 @@
-import "../src/lib.wang" as tw;
+import "../src/lib.wang" as TimerWheel;
 @Test fn DueOrderAndCancellation(){
-    const wheel=tw.New("test-scope",100,32,512,8);
+    const wheel=TimerWheel.New("test-scope",100,32,512,8);
     Assert(wheel.Stats().Valid);
     AssertEq(wheel.DelayMsToTicks(250).Ticks,3);
     AssertEq(wheel.DelayMsToTicks(0).Ticks,1);
@@ -26,7 +26,7 @@ import "../src/lib.wang" as tw;
     AssertEq(wheel.Stats().ActiveNodes,0);
 }
 @Test fn VirtualClockAndOverflow(){
-    const wheel=tw.New("test-scope",3,8,128,8);
+    const wheel=TimerWheel.New("test-scope",3,8,128,8);
     AssertEq(wheel.DelayMsToTicks(9223372036854775807).Ticks,3074457345618258603);
     Assert(!wheel.DelayMsToTicks(-1).Ok);
     const first=wheel.ScheduleOnce("far",1099511627776);
@@ -48,7 +48,7 @@ import "../src/lib.wang" as tw;
     AssertEq(wheel.Stats().ActiveNodes,0);
 }
 @Test fn FixedRateAndFixedDelay(){
-    const w=tw.New("test-scope",1,8,128,2);
+    const w=TimerWheel.New("test-scope",1,8,128,2);
     const rate=w.ScheduleFixedRate("rate",2,3);
     const delay=w.ScheduleFixedDelay("delay",2,3);
     Assert(rate.Ok&&delay.Ok);
@@ -67,7 +67,7 @@ import "../src/lib.wang" as tw;
     AssertEq(w.Pending(),0);
 }
 @Test fn StaleTicketReuseAndCapacity(){
-    const w=tw.New("test-scope",1,2,16,2);
+    const w=TimerWheel.New("test-scope",1,2,16,2);
     const first=w.ScheduleOnce("first",1);
     Assert(first.Ok);
     const second=w.ScheduleOnce("second",1);
@@ -90,7 +90,7 @@ import "../src/lib.wang" as tw;
     Assert(w.Cancel(re.Scope,re.Ticket));
 }
 @Test fn BoundedPeriodicOverflowAndObservedClock(){
-    const w=tw.New("test-scope",1,8,128,1);
+    const w=TimerWheel.New("test-scope",1,8,128,1);
     const a=w.ScheduleFixedRate("period",1,1);
     Assert(a.Ok);
     const backlog=w.AdvanceTo(100,1);
@@ -112,7 +112,7 @@ import "../src/lib.wang" as tw;
     AssertEq(w.Pending(),0);
 }
 @Test fn ThirtyTwoTimerCohort(){
-    const w=tw.New("test-scope",1,32,512,8);
+    const w=TimerWheel.New("test-scope",1,32,512,8);
     var tickets:List<int64> =List.New();
     for i in 0..32 {
         const result=w.ScheduleOnce("cohort",(32-i) as int64);
@@ -138,9 +138,9 @@ import "../src/lib.wang" as tw;
 }
 
 @Test fn OwnerScopeAndReschedule(){
-    const a=tw.New("A-generation-1",1,8,64,8);
-    const b=tw.New("B-generation-1",1,8,64,8);
-    const invalid=tw.New("",1,8,64,8);
+    const a=TimerWheel.New("A-generation-1",1,8,64,8);
+    const b=TimerWheel.New("B-generation-1",1,8,64,8);
+    const invalid=TimerWheel.New("",1,8,64,8);
     Assert(!invalid.Stats().Valid);
     const aa=a.ScheduleOnce("same",3);
     const bb=b.ScheduleOnce("same",3);
@@ -161,7 +161,7 @@ import "../src/lib.wang" as tw;
     AssertEq(due.Events.Get(0).Scope,aa.Scope);
     Assert(!a.Cancel(aa.Scope,aa.Ticket));
     AssertEq(b.AdvanceTo(3,8).Events.Get(0).Scope,bb.Scope);
-    const constrained=tw.New("C-generation-1",1,2,16,2);
+    const constrained=TimerWheel.New("C-generation-1",1,2,16,2);
     const c=constrained.ScheduleOnce("keep",1);
     Assert(c.Ok);
     AssertEq(constrained.Reschedule(c.Scope,c.Ticket,2).Code,"NodeCapacity");
@@ -169,7 +169,7 @@ import "../src/lib.wang" as tw;
 }
 
 @Test fn PeriodicNodeExhaustionIsExplicit(){
-    const wheel=tw.New("bounded-generation",1,2,16,2);
+    const wheel=TimerWheel.New("bounded-generation",1,2,16,2);
     const recurring=wheel.ScheduleFixedRate("periodic",1,1);
     const once=wheel.ScheduleOnce("same bucket",1);
     Assert(recurring.Ok&&once.Ok);

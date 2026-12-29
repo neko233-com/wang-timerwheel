@@ -4,10 +4,12 @@
 
 纯 Wang 确定性单所有者稀疏分层时间轮。16 叉绝对到期 tick 索引，同一到期时间 FIFO；只访问已有节点，不逐 tick 扫空槽。不读墙上时钟、不创建线程、不执行回调、不使用线性 Map 冒充索引。
 
+在 `[dependencies]` 中声明 `ExternalTimerWheel = { git = "https://github.com/neko233-com/wang-timerwheel", branch = "main" }`，使用精确审阅的 lock，区分编译器内置 `TimerWheel`。发行坐标仍为 `wang-timerwheel`。
+
 ```wang
-import timerwheel;
+import ExternalTimerWheel;
 fn main() {
-    const wheel = timerwheel.New("scene-1-generation-1", 10, 32, 512, 8);
+    const wheel = ExternalTimerWheel.New("scene-1-generation-1", 10, 32, 512, 8);
     const first = wheel.ScheduleOnce("effect", 3);
     Assert(first.Ok);
     const repeat = wheel.ScheduleFixedRate("pulse", 2, 5);
@@ -39,7 +41,7 @@ fn main() {
 
 **破坏性源 API 迁移**：旧 `New(slotCount,tickMs)`/`Add`/ID `Cancel`/`AdvanceTicks`/`AdvanceMs` 含全扫与窄化风险，已移除。使用新构造器显式 scope 和配额；毫秒转换 `DelayMsToTicks`；调用 receiver 的 Schedule/Cancel/Pending/AdvanceTo；以绝对单调 tick 推进。确保 exact Git lock 迁移；此为源修订，未新打 Release tag。
 
-**实测**：Wang 1.0.10 SHA-256 `286b2568e9837d3766715da2d1a9071a1aa927de1b814fcd240b52eb22fe1ec8`，Mac arm64 `CWANG=0` 严格检查、源 VM/WBC/native 各8/8，覆盖同 due FIFO、重复 label、取消/复用旧 ticket、不同 scope 相同数字 ticket、重排拒绝、容量、两类周期、周期溢出/节点耗尽及 32 timer/虚拟 int64 边界。`examples/VirtualJump.wang` 实际 32 timer、初始49活跃节点、四批累计861 node probes，结束活跃0/节点0、保留49节点/32slot。未生成大体量数据；未宣称真实 TB 吞吐、Windows/Linux 同候选或内置 runtime 集成。
+**实测**：Wang 1.0.10 SHA-256 `286b2568e9837d3766715da2d1a9071a1aa927de1b814fcd240b52eb22fe1ec8`，Mac arm64 `CWANG=0` 严格检查、源 VM/WBC/native 各8/8，覆盖同 due FIFO、重复 label、取消/复用旧 ticket、不同 scope 相同数字 ticket、重排拒绝、容量、两类周期、周期溢出/节点耗尽及 32 timer/虚拟 int64 边界。`examples/VirtualJump.wang` 实际 32 timer、初始49活跃节点、四批累计861 node probes，结束活跃0/节点0、保留49节点/32slot。未生成大体量数据；未宣称真实 TB 吞吐、Windows/Linux 同候选或内置 runtime 集成。 PascalCase 调用方迁移后编译器 SHA-256 `616b2be56a96a984b0030d12a108f9f30ce8451371cd9a71d641bc66603c0e2b` 严格/源 VM/WBC/native 各8/8，实际计数不变，库源码 body 未改。
 
 ```sh
 CWANG=0 wang check .
