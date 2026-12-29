@@ -1,106 +1,552 @@
-// wang-timerwheel — deterministic fixed-slot timer wheel with tick-based clock.
-
-pub class Timer {
-    Id: string;
-    DueTick: int64;
-    Cancelled: bool;
+// Sparse absolute-tick radix-16 timing wheel. All state belongs to one owner.
+class RadixNode {
+    Parent:int32;
+    Digit:int32;
+    First:int32;
+    Next:int32;
+    Previous:int32;
+    Head:int32;
+    Tail:int32;
+    FreeNext:int32;
 }
-
-class Slot {
-    Items: List<Timer>;
+class TimerSlot {
+    Ticket:int64;
+    Generation:int64;
+    Label:string;
+    Due:int64;
+    Period:int64;
+    Mode:int32;
+    Bucket:int32;
+    Next:int32;
+    Previous:int32;
+    FreeNext:int32;
 }
-
 pub class Wheel {
-    Slots: List<Slot>;
-    SlotCount: int64;
-    TickMs: int64;
-    NowTick: int64;
-    Cursor: int32;
-}
+    private Valid:bool;
+    private Scope:string;
+    private TickMs:int64;
+    private MaxPending:int32;
+    private MaxNodes:int32;
+    private MaxBatch:int32;
+    private Observed:int64;
+    private Frontier:int64;
+    private Active:int32;
+    private OccupiedNodes:int32;
+    private FreeNode:int32;
+    private FreeTimer:int32;
+    private AdvanceProbes:int64;
+    private Nodes:List<RadixNode>;
+    private Timers:List<TimerSlot>;
+    private Powers:List<int64>;
 
-pub fn New(slotCount: int64, tickMs: int64) -> Wheel {
-    var n: int64 = slotCount;
-    if (n < 2) { n = 2; }
-    var ms: int64 = tickMs;
-    if (ms < 1) { ms = 1; }
-    let slots: List<Slot> = List.New();
-    var i: int64 = 0;
-    while (i < n) {
-        let list: List<Timer> = List.New();
-        slots.Push(new Slot { Items: list });
-        i += 1;
+    pub fn Stats()->WheelStats{
+        return new WheelStats{
+            Valid:self.Valid,Scope:self.Scope,Pending:self.Active,ActiveNodes:self.OccupiedNodes,AllocatedNodes:self.Nodes.Len()-2,AllocatedTimers:self.Timers.Len()-1,FrontierTick:self.Frontier,ObservedTick:self.Observed
+        };
     }
-    return new Wheel { Slots: slots, SlotCount: n, TickMs: ms, NowTick: 0, Cursor: 0 };
-}
 
-pub fn Add(w: Wheel, id: string, delayMs: int64) -> bool {
-    if (id == "") { return false; }
-    var ticks: int64 = 1;
-    if (delayMs > 0) {
-        ticks = (delayMs + w.TickMs - 1) / w.TickMs;
-        if (ticks < 1) { ticks = 1; }
+    pub fn Pending()->int32{
+        return self.Active;
     }
-    let due: int64 = w.NowTick + ticks;
-    let idx: int64 = due % w.SlotCount;
-    w.Slots.Get(idx as int32).Items.Push(new Timer { Id: id, DueTick: due, Cancelled: false });
-    return true;
-}
 
-pub fn Cancel(w: Wheel, id: string) -> bool {
-    var s: int32 = 0;
-    while (s < w.Slots.Len()) {
-        let items: List<Timer> = w.Slots.Get(s).Items;
-        var i: int32 = 0;
-        while (i < items.Len()) {
-            let t: Timer = items.Get(i);
-            if (t.Id == id && !t.Cancelled) { t.Cancelled = true; return true; }
-            i += 1;
+    pub fn DelayMsToTicks(delayMs:int64)->DelayResult{
+        if(!self.Valid||delayMs<0){
+            return new DelayResult{
+                Ok:false,Code:"InvalidDelay",Ticks:0
+            };
         }
-        s += 1;
-    }
-    return false;
-}
-
-pub fn Pending(w: Wheel) -> int32 {
-    var count: int32 = 0;
-    var s: int32 = 0;
-    while (s < w.Slots.Len()) {
-        let items: List<Timer> = w.Slots.Get(s).Items;
-        var i: int32 = 0;
-        while (i < items.Len()) {
-            if (!items.Get(i).Cancelled) { count += 1; }
-            i += 1;
+        var ticks=delayMs/self.TickMs;
+        if(delayMs%self.TickMs!=0){
+            ticks+=1;
         }
-        s += 1;
-    }
-    return count;
-}
+        if(ticks==0){
+            ticks=1;
+        }
+        return new DelayResult{
+            Ok:true,Code:"Converted",Ticks:ticks
+        };
 
-pub fn AdvanceTicks(w: Wheel, ticks: int32) -> List<string> {
-    let fired: List<string> = List.New();
-    var step: int32 = 0;
-    while (step < ticks) {
-        w.NowTick += 1;
-        w.Cursor = (w.Cursor + 1) % (w.SlotCount as int32);
-        let slot: Slot = w.Slots.Get(w.Cursor);
-        let kept: List<Timer> = List.New();
-        var i: int32 = 0;
-        while (i < slot.Items.Len()) {
-            let t: Timer = slot.Items.Get(i);
-            if (!t.Cancelled) {
-                if (t.DueTick == w.NowTick) { fired.Push(t.Id); }
-                else { kept.Push(t); }
+    }
+
+    fn child(parent:int32,digit:int32)->int32{
+        var cursor=self.Nodes.Get(parent).First;
+        while(cursor!=0){
+            if(self.Nodes.Get(cursor).Digit==digit){
+                return cursor;
             }
-            i += 1;
+            cursor=self.Nodes.Get(cursor).Next;
         }
-        slot.Items = kept;
-        step += 1;
+        return 0;
+
     }
-    return fired;
+
+    fn digit(due:int64,level:int32)->int32{
+        return (due/self.Powers.Get(level)%16) as int32;
+    }
+
+    fn missingNodes(due:int64)->int32{
+        var current:int32=1;
+        var level:int32=15;
+        while(level>=0){
+            const next=self.child(current,self.digit(due,level));
+            if(next==0){
+                return level+1;
+            }
+            current=next;
+            level-=1;
+        }
+        return 0;
+
+    }
+
+    fn makeNode(parent:int32,d:int32)->int32{
+        var index:int32=0;
+        if(self.FreeNode!=0){
+            index=self.FreeNode;
+            self.FreeNode=self.Nodes.Get(index).FreeNext;
+        }
+        else{
+            index=self.Nodes.Len();
+            self.Nodes.Push(emptyNode());
+        }
+        const current=self.Nodes.Get(index);
+        const prior=self.Nodes.Get(parent).First;
+        current.Parent=parent;
+        current.Digit=d;
+        current.First=0;
+        current.Next=prior;
+        current.Previous=0;
+        current.Head=0;
+        current.Tail=0;
+        current.FreeNext=0;
+        if(prior!=0){
+            self.Nodes.Get(prior).Previous=index;
+        }
+        self.Nodes.Get(parent).First=index;
+        self.OccupiedNodes+=1;
+        return index;
+
+    }
+
+    fn bucket(due:int64)->int32{
+        var current:int32=1;
+        var level:int32=15;
+        while(level>=0){
+            const d=self.digit(due,level);
+            var next=self.child(current,d);
+            if(next==0){
+                next=self.makeNode(current,d);
+            }
+            current=next;
+            level-=1;
+        }
+        return current;
+
+    }
+
+    fn releaseBucket(index:int32){
+        var cursor=index;
+        while(cursor>1){
+            const n=self.Nodes.Get(cursor);
+            if(n.First!=0||n.Head!=0){
+                return;
+            }
+            const parent=n.Parent;
+            const prev=n.Previous;
+            const next=n.Next;
+            if(prev==0){
+                self.Nodes.Get(parent).First=next;
+            }
+            else{
+                self.Nodes.Get(prev).Next=next;
+            }
+            if(next!=0){
+                self.Nodes.Get(next).Previous=prev;
+            }
+            n.Parent=0;
+            n.Next=0;
+            n.Previous=0;
+            n.FreeNext=self.FreeNode;
+            self.FreeNode=cursor;
+            self.OccupiedNodes-=1;
+            cursor=parent;
+
+        }
+
+    }
+
+    fn allocate()->int32{
+        var index:int32=0;
+        if(self.FreeTimer!=0){
+            index=self.FreeTimer;
+            self.FreeTimer=self.Timers.Get(index).FreeNext;
+        }
+        else{
+            if(self.Timers.Len()-1>=self.MaxPending){
+                return 0;
+            }
+            index=self.Timers.Len();
+            self.Timers.Push(emptyTimer());
+
+        }
+        const t=self.Timers.Get(index);
+        t.Generation+=1;
+        t.Ticket=t.Generation*tokenBase()+(index as int64);
+        t.FreeNext=0;
+        self.Active+=1;
+        return index;
+
+    }
+
+    fn link(index:int32,due:int64){
+        const pos=self.bucket(due);
+        const b=self.Nodes.Get(pos);
+        const t=self.Timers.Get(index);
+        const previous=b.Tail;
+        t.Bucket=pos;
+        t.Due=due;
+        t.Next=0;
+        t.Previous=previous;
+        if(previous==0){
+            b.Head=index;
+        }
+        else{
+            self.Timers.Get(previous).Next=index;
+        }
+        b.Tail=index;
+
+    }
+
+    fn unlink(index:int32){
+        const t=self.Timers.Get(index);
+        const pos=t.Bucket;
+        const prev=t.Previous;
+        const next=t.Next;
+        const b=self.Nodes.Get(pos);
+        if(prev==0){
+            b.Head=next;
+        }
+        else{
+            self.Timers.Get(prev).Next=next;
+        }
+        if(next==0){
+            b.Tail=prev;
+        }
+        else{
+            self.Timers.Get(next).Previous=prev;
+        }
+        t.Bucket=0;
+        t.Next=0;
+        t.Previous=0;
+        self.releaseBucket(pos);
+
+    }
+
+    fn retire(index:int32){
+        const t=self.Timers.Get(index);
+        t.Ticket=0;
+        t.Label="";
+        t.Due=0;
+        t.Period=0;
+        t.Mode=0;
+        self.Active-=1;
+        if(t.Generation<maxGeneration()){
+            t.FreeNext=self.FreeTimer;
+            self.FreeTimer=index;
+        }
+        else{
+            t.FreeNext=0;
+        }
+
+    }
+
+    fn schedule(label:string,delayTicks:int64,periodTicks:int64,mode:int32)->ScheduleResult{
+        if(!self.Valid){
+            return rejected("InvalidConfiguration");
+        }
+        if(label==""||label.Len()>256||label.AsBytes().Len()>256||delayTicks<=0||mode<0||mode>2||((mode==0)&&(periodTicks!=0))||((mode!=0)&&(periodTicks<=0))){
+            return rejected("InvalidTimer");
+        }
+        if(delayTicks>maxTick()-self.Observed){
+            return rejected("TickOverflow");
+        }
+        if(self.Active>=self.MaxPending){
+            return rejected("PendingCapacity");
+        }
+        const due=self.Observed+delayTicks;
+        if(self.missingNodes(due)>self.MaxNodes-self.OccupiedNodes){
+            return rejected("NodeCapacity");
+        }
+        const index=self.allocate();
+        if(index==0){
+            return rejected("TicketCapacity");
+        }
+        const t=self.Timers.Get(index);
+        t.Label=label;
+        t.Period=periodTicks;
+        t.Mode=mode;
+        self.link(index,due);
+        return new ScheduleResult{
+            Ok:true,Code:"Scheduled",Scope:self.Scope,Ticket:t.Ticket,DueTick:due
+        };
+
+    }
+
+    // @api Schedule one event on the caller-supplied monotonic tick clock.
+    pub fn ScheduleOnce(label:string,delayTicks:int64)->ScheduleResult{
+        return self.schedule(label,delayTicks,0,0);
+    }
+    // @api Repeat at the scheduled cadence; drain missed periods in bounded batches.
+    pub fn ScheduleFixedRate(label:string,delayTicks:int64,periodTicks:int64)->ScheduleResult{
+        return self.schedule(label,delayTicks,periodTicks,1);
+    }
+    // @api Repeat from the AdvanceTo observation tick, not the previous due tick.
+    pub fn ScheduleFixedDelay(label:string,delayTicks:int64,periodTicks:int64)->ScheduleResult{
+        return self.schedule(label,delayTicks,periodTicks,2);
+    }
+
+    fn findTicket(scope:string,ticket:int64)->int32{
+        if(!self.Valid||scope!=self.Scope||ticket<=0){
+            return 0;
+        }
+        const index=(ticket%tokenBase()) as int32;
+        if(index<=0||index>=self.Timers.Len()||self.Timers.Get(index).Ticket!=ticket){
+            return 0;
+        }
+        return index;
+
+    }
+    // @api Cancel an exact caller-scoped generation ticket.
+    pub fn Cancel(scope:string,ticket:int64)->bool{
+        const index=self.findTicket(scope,ticket);
+        if(index==0){
+            return false;
+        }
+        self.unlink(index);
+        self.retire(index);
+        return true;
+
+    }
+    // @api Move a live timer relative to the current observation, retaining its mode and ticket.
+    pub fn Reschedule(scope:string,ticket:int64,delayTicks:int64)->ScheduleResult{
+        const index=self.findTicket(scope,ticket);
+        if(index==0){
+            return rejected("StaleOrForeignTicket");
+        }
+        if(delayTicks<=0){
+            return rejected("InvalidTimer");
+        }
+        if(delayTicks>maxTick()-self.Observed){
+            return rejected("TickOverflow");
+        }
+        const due=self.Observed+delayTicks;
+        if(self.Timers.Get(index).Due==due){
+            return new ScheduleResult{
+                Ok:true,Code:"Unchanged",Scope:self.Scope,Ticket:ticket,DueTick:due
+            };
+        }
+        // Conservative admission before mutation; old path cleanup can only free space.
+        if(self.missingNodes(due)>self.MaxNodes-self.OccupiedNodes){
+            return rejected("NodeCapacity");
+        }
+        self.unlink(index);
+        self.link(index,due);
+        return new ScheduleResult{
+            Ok:true,Code:"Rescheduled",Scope:self.Scope,Ticket:ticket,DueTick:due
+        };
+
+    }
+
+    fn minimum()->int32{
+        if(self.Active==0){
+            return 0;
+        }
+        var current:int32=1;
+        for level in 0..16{
+            var cursor=self.Nodes.Get(current).First;
+            var best:int32=0;
+            var lowest:int32=16;
+            while(cursor!=0){
+                self.AdvanceProbes+=1;
+                const d=self.Nodes.Get(cursor).Digit;
+                if(d<lowest){
+                    best=cursor;
+                    lowest=d;
+                }
+                cursor=self.Nodes.Get(cursor).Next;
+            }
+            Assert(best!=0);
+            current=best;
+
+        }
+        return self.Nodes.Get(current).Head;
+
+    }
+
+    pub fn AdvanceTo(targetTick:int64,maxEvents:int32)->DrainResult{
+        var events:List<FiredTimer> = List.New();
+        if(!self.Valid||targetTick<self.Observed||maxEvents<=0||maxEvents>self.MaxBatch){
+            return new DrainResult{
+                Ok:false,Code:"InvalidAdvance",Reached:false,FrontierTick:self.Frontier,ObservedTick:self.Observed,NodeProbes:0,Events:events
+            };
+        }
+        self.Observed=targetTick;
+        self.AdvanceProbes=0;
+        var count:int32=0;
+        while(count<maxEvents){
+            const index=self.minimum();
+            if(index==0||self.Timers.Get(index).Due>targetTick){
+                self.Frontier=targetTick;
+                return new DrainResult{
+                    Ok:true,Code:"Reached",Reached:true,FrontierTick:self.Frontier,ObservedTick:self.Observed,NodeProbes:self.AdvanceProbes,Events:events
+                };
+            }
+            const t=self.Timers.Get(index);
+            const due=t.Due;
+            const ticket=t.Ticket;
+            const label=t.Label;
+            const mode=t.Mode;
+            const period=t.Period;
+            self.unlink(index);
+            self.Frontier=due;
+            var retired=true;
+            var nextDue:int64=-1;
+            var code="Fired";
+            if(mode!=0){
+                var base=due;
+                if(mode==2){
+                    base=targetTick;
+                }
+                if(period>maxTick()-base){
+                    code="TickOverflow";
+                }
+                else{
+                    const next=base+period;
+                    if(self.missingNodes(next)>self.MaxNodes-self.OccupiedNodes){
+                        code="NodeCapacity";
+                    }
+                    else{
+                        self.link(index,next);
+                        nextDue=next;
+                        retired=false;
+                    }
+                }
+
+            }
+            if(retired){
+                self.retire(index);
+            }
+            events.Push(new FiredTimer{
+                Scope:self.Scope,Ticket:ticket,Label:label,DueTick:due,ObservedTick:targetTick,NextDueTick:nextDue,Retired:retired,Code:code
+            });
+            count+=1;
+
+        }
+        const next=self.minimum();
+        if(next==0||self.Timers.Get(next).Due>targetTick){
+            self.Frontier=targetTick;
+            return new DrainResult{
+                Ok:true,Code:"Reached",Reached:true,FrontierTick:self.Frontier,ObservedTick:self.Observed,NodeProbes:self.AdvanceProbes,Events:events
+            };
+        }
+        return new DrainResult{
+            Ok:true,Code:"MoreDue",Reached:false,FrontierTick:self.Frontier,ObservedTick:self.Observed,NodeProbes:self.AdvanceProbes,Events:events
+        };
+
+    }
+}
+pub class DelayResult {
+    Ok:bool;
+    Code:string;
+    Ticks:int64;
+
+}
+pub class ScheduleResult {
+    Ok:bool;
+    Code:string;
+    Scope:string;
+    Ticket:int64;
+    DueTick:int64;
+
+}
+pub class FiredTimer {
+    Scope:string;
+    Ticket:int64;
+    Label:string;
+    DueTick:int64;
+    ObservedTick:int64;
+    NextDueTick:int64;
+    Retired:bool;
+    Code:string;
+
+}
+pub class DrainResult {
+    Ok:bool;
+    Code:string;
+    Reached:bool;
+    FrontierTick:int64;
+    ObservedTick:int64;
+    NodeProbes:int64;
+    Events:List<FiredTimer>;
+
+}
+pub class WheelStats {
+    Valid:bool;
+    Scope:string;
+    Pending:int32;
+    ActiveNodes:int32;
+    AllocatedNodes:int32;
+    AllocatedTimers:int32;
+    FrontierTick:int64;
+    ObservedTick:int64;
+
+}
+fn maxTick()->int64{
+    return 9223372036854775807;
+}
+fn tokenBase()->int64{
+    return 2147483648;
+}
+fn maxGeneration()->int64{
+    return 4294967295;
+}
+fn emptyNode()->RadixNode{
+    return new RadixNode{
+        Parent:0,Digit:0,First:0,Next:0,Previous:0,Head:0,Tail:0,FreeNext:0
+    };
+}
+fn emptyTimer()->TimerSlot{
+    return new TimerSlot{
+        Ticket:0,Generation:0,Label:"",Due:0,Period:0,Mode:0,Bucket:0,Next:0,Previous:0,FreeNext:0
+    };
+}
+// @api Create a lazy single-owner wheel. | 创建惰性单所有者时间轮。
+pub fn New(scope:string,tickMs:int64,maxPending:int32,maxNodes:int32,maxBatch:int32)->Wheel {
+    var nodes:List<RadixNode> = List.New();
+    nodes.Push(emptyNode());
+    nodes.Push(emptyNode());
+    var timers:List<TimerSlot> = List.New();
+    timers.Push(emptyTimer());
+    var powers:List<int64> = List.New();
+    var power:int64=1;
+    for i in 0..16 {
+        powers.Push(power);
+        if(i<15){
+            power*=16;
+        }
+    }
+    const scopeValid=scope!=""&&scope.Len()<=256&&scope.AsBytes().Len()<=256;
+    var storedScope="";
+    if(scopeValid){
+        storedScope=scope;
+    }
+    return new Wheel{
+        Valid:scopeValid&&tickMs>0&&maxPending>0&&maxPending<2147483647&&maxNodes>0&&maxNodes<2147483646&&maxBatch>0,TickMs:tickMs,MaxPending:maxPending,MaxNodes:maxNodes,MaxBatch:maxBatch,Scope:storedScope,Observed:0,Frontier:0,Active:0,OccupiedNodes:0,FreeNode:0,FreeTimer:0,AdvanceProbes:0,Nodes:nodes,Timers:timers,Powers:powers
+    };
 }
 
-pub fn AdvanceMs(w: Wheel, deltaMs: int64) -> List<string> {
-    var ticks: int64 = deltaMs / w.TickMs;
-    if (ticks < 0) { ticks = 0; }
-    return AdvanceTicks(w, ticks as int32);
+fn rejected(code:string)->ScheduleResult{
+    return new ScheduleResult{
+        Ok:false,Code:code,Scope:"",Ticket:0,DueTick:0
+    };
 }

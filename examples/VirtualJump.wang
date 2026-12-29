@@ -1,0 +1,18 @@
+import "../src/lib.wang" as tw;
+fn main(){
+    const w=tw.New("metric-wheel",1,32,512,8);
+    for i in 0..32{
+        const s=w.ScheduleOnce("timer",(i as int64)+1);
+        Assert(s.Ok);
+    }
+    const initial=w.Stats();
+    Io.Println("initial nodes={initial.ActiveNodes} timers={initial.Pending}");
+    var probes:int64=0;
+    for i in 0..4 {
+        const b=w.AdvanceTo(9223372036854775807,8);
+        probes+=b.NodeProbes;
+        AssertEq(b.Events.Len(),8);
+    }
+    const final=w.Stats();
+    Io.Println("probes={probes} active={final.Pending} nodes={final.ActiveNodes} retained={final.AllocatedNodes} slots={final.AllocatedTimers}");
+}

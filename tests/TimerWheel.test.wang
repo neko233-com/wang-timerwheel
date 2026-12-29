@@ -1,31 +1,184 @@
 import "../src/lib.wang" as tw;
-
-@Test
-fn fires_in_due_order_and_honours_cancel(){
-    let w = tw.New(8, 100);
-    Assert(tw.Add(w, "a", 300));
-    Assert(tw.Add(w, "b", 100));
-    Assert(tw.Add(w, "c", 250));
-    Assert(tw.Add(w, "d", 150));
-    Assert(tw.Cancel(w, "d"));
-    AssertEq(tw.Pending(w), 3);
-    let f1 = tw.AdvanceMs(w, 100);
-    AssertEq(f1.Len(), 1);
-    AssertEq(f1.Get(0), "b");
-    let f2 = tw.AdvanceMs(w, 200);
-    AssertEq(f2.Len(), 2);
-    AssertEq(f2.Get(0), "a");
-    AssertEq(f2.Get(1), "c");
-    AssertEq(tw.Pending(w), 0);
+@Test fn DueOrderAndCancellation(){
+    const wheel=tw.New("test-scope",100,32,512,8);
+    Assert(wheel.Stats().Valid);
+    AssertEq(wheel.DelayMsToTicks(250).Ticks,3);
+    AssertEq(wheel.DelayMsToTicks(0).Ticks,1);
+    const a=wheel.ScheduleOnce("same",3);
+    const b=wheel.ScheduleOnce("early",1);
+    const c=wheel.ScheduleOnce("same",3);
+    const d=wheel.ScheduleOnce("cancel",2);
+    Assert(a.Ok&&b.Ok&&c.Ok&&d.Ok);
+    Assert(a.Ticket!=c.Ticket);
+    Assert(wheel.Cancel(d.Scope,d.Ticket));
+    Assert(!wheel.Cancel(d.Scope,d.Ticket));
+    AssertEq(wheel.Pending(),3);
+    const first=wheel.AdvanceTo(3,2);
+    Assert(first.Ok&&!first.Reached);
+    AssertEq(first.Code,"MoreDue");
+    AssertEq(first.Events.Get(0).Ticket,b.Ticket);
+    AssertEq(first.Events.Get(1).Ticket,a.Ticket);
+    const rest=wheel.AdvanceTo(3,2);
+    Assert(rest.Ok&&rest.Reached);
+    AssertEq(rest.Events.Len(),1);
+    AssertEq(rest.Events.Get(0).Ticket,c.Ticket);
+    AssertEq(wheel.Pending(),0);
+    AssertEq(wheel.Stats().ActiveNodes,0);
+}
+@Test fn VirtualClockAndOverflow(){
+    const wheel=tw.New("test-scope",3,8,128,8);
+    AssertEq(wheel.DelayMsToTicks(9223372036854775807).Ticks,3074457345618258603);
+    Assert(!wheel.DelayMsToTicks(-1).Ok);
+    const first=wheel.ScheduleOnce("far",1099511627776);
+    const last=wheel.ScheduleOnce("edge",9223372036854775807);
+    Assert(first.Ok&&last.Ok);
+    const empty=wheel.AdvanceTo(1099511627775,8);
+    Assert(empty.Reached);
+    AssertEq(empty.Events.Len(),0);
+    Assert(empty.NodeProbes<=256);
+    AssertEq(empty.FrontierTick,1099511627775);
+    const jump=wheel.AdvanceTo(9223372036854775807,8);
+    Assert(jump.Ok&&jump.Reached);
+    AssertEq(jump.Events.Len(),2);
+    Assert(jump.NodeProbes<=768);
+    AssertEq(jump.Events.Get(0).Ticket,first.Ticket);
+    AssertEq(jump.Events.Get(1).DueTick,9223372036854775807);
+    AssertEq(wheel.ScheduleOnce("overflow",1).Code,"TickOverflow");
+    Assert(!wheel.AdvanceTo(0,1).Ok);
+    AssertEq(wheel.Stats().ActiveNodes,0);
+}
+@Test fn FixedRateAndFixedDelay(){
+    const w=tw.New("test-scope",1,8,128,2);
+    const rate=w.ScheduleFixedRate("rate",2,3);
+    const delay=w.ScheduleFixedDelay("delay",2,3);
+    Assert(rate.Ok&&delay.Ok);
+    const first=w.AdvanceTo(10,2);
+    Assert(!first.Reached);
+    AssertEq(first.Events.Get(0).DueTick,2);
+    AssertEq(first.Events.Get(0).NextDueTick,5);
+    AssertEq(first.Events.Get(1).NextDueTick,13);
+    Assert(!w.AdvanceTo(9,2).Ok);
+    const next=w.AdvanceTo(10,2);
+    Assert(next.Reached);
+    AssertEq(next.Events.Get(0).DueTick,5);
+    AssertEq(next.Events.Get(1).DueTick,8);
+    Assert(w.Cancel(rate.Scope,rate.Ticket));
+    Assert(w.Cancel(delay.Scope,delay.Ticket));
+    AssertEq(w.Pending(),0);
+}
+@Test fn StaleTicketReuseAndCapacity(){
+    const w=tw.New("test-scope",1,2,16,2);
+    const first=w.ScheduleOnce("first",1);
+    Assert(first.Ok);
+    const second=w.ScheduleOnce("second",1);
+    Assert(second.Ok);
+    AssertEq(w.ScheduleOnce("full",1).Code,"PendingCapacity");
+    Assert(w.Cancel(first.Scope,first.Ticket));
+    AssertEq(w.ScheduleOnce("other",2).Code,"NodeCapacity");
+    AssertEq(w.Pending(),1);
+    const replacement=w.ScheduleOnce("again",1);
+    Assert(replacement.Ok);
+    Assert(replacement.Ticket!=first.Ticket);
+    Assert(!w.Cancel(first.Scope,first.Ticket));
+    AssertEq(w.Stats().AllocatedTimers,2);
+    Assert(w.Cancel(second.Scope,second.Ticket));
+    Assert(w.Cancel(replacement.Scope,replacement.Ticket));
+    AssertEq(w.Stats().ActiveNodes,0);
+    const re=w.ScheduleOnce("new branch",1099511627776);
+    Assert(re.Ok);
+    AssertEq(w.Stats().AllocatedNodes,16);
+    Assert(w.Cancel(re.Scope,re.Ticket));
+}
+@Test fn BoundedPeriodicOverflowAndObservedClock(){
+    const w=tw.New("test-scope",1,8,128,1);
+    const a=w.ScheduleFixedRate("period",1,1);
+    Assert(a.Ok);
+    const backlog=w.AdvanceTo(100,1);
+    Assert(!backlog.Reached);
+    AssertEq(backlog.FrontierTick,1);
+    AssertEq(backlog.ObservedTick,100);
+    const b=w.ScheduleOnce("new",1);
+    Assert(b.Ok);
+    AssertEq(b.DueTick,101);
+    Assert(w.Cancel(a.Scope,a.Ticket));
+    const at=w.AdvanceTo(9223372036854775806,1);
+    Assert(at.Reached);
+    const edge=w.ScheduleFixedRate("edge",1,1);
+    Assert(edge.Ok);
+    const final=w.AdvanceTo(9223372036854775807,1);
+    Assert(final.Reached);
+    Assert(final.Events.Get(0).Retired);
+    AssertEq(final.Events.Get(0).Code,"TickOverflow");
+    AssertEq(w.Pending(),0);
+}
+@Test fn ThirtyTwoTimerCohort(){
+    const w=tw.New("test-scope",1,32,512,8);
+    var tickets:List<int64> =List.New();
+    for i in 0..32 {
+        const result=w.ScheduleOnce("cohort",(32-i) as int64);
+        Assert(result.Ok);
+        tickets.Push(result.Ticket);
+    }
+    for i in 0..32 {
+        if(i%2==0){
+            Assert(w.Cancel("test-scope",tickets.Get(i as int32)));
+        }
+    }
+    const a=w.AdvanceTo(1099511627776,8);
+    Assert(!a.Reached);
+    const b=w.AdvanceTo(1099511627776,8);
+    Assert(b.Reached);
+    AssertEq(a.Events.Len()+b.Events.Len(),16);
+    Assert(a.NodeProbes<=2304&&b.NodeProbes<=2304);
+    AssertEq(a.Events.Get(0).DueTick,1);
+    AssertEq(b.Events.Get(7).DueTick,31);
+    AssertEq(w.Pending(),0);
+    AssertEq(w.Stats().ActiveNodes,0);
+    AssertEq(w.Stats().AllocatedTimers,32);
 }
 
-@Test
-fn wraps_around_slot_count(){
-    let w = tw.New(4, 10);
-    Assert(tw.Add(w, "late", 1000));
-    let f = tw.AdvanceMs(w, 900);
-    AssertEq(f.Len(), 0);
-    let f2 = tw.AdvanceMs(w, 100);
-    AssertEq(f2.Len(), 1);
-    AssertEq(f2.Get(0), "late");
+@Test fn OwnerScopeAndReschedule(){
+    const a=tw.New("A-generation-1",1,8,64,8);
+    const b=tw.New("B-generation-1",1,8,64,8);
+    const invalid=tw.New("",1,8,64,8);
+    Assert(!invalid.Stats().Valid);
+    const aa=a.ScheduleOnce("same",3);
+    const bb=b.ScheduleOnce("same",3);
+    Assert(aa.Ok&&bb.Ok);
+    AssertEq(aa.Ticket,bb.Ticket);
+    Assert(aa.Scope!=bb.Scope);
+    Assert(!b.Cancel(aa.Scope,aa.Ticket));
+    AssertEq(b.Reschedule(aa.Scope,aa.Ticket,1).Code,"StaleOrForeignTicket");
+    AssertEq(b.Pending(),1);
+    const unchanged=a.Reschedule(aa.Scope,aa.Ticket,3);
+    Assert(unchanged.Ok);
+    AssertEq(unchanged.Code,"Unchanged");
+    const moved=a.Reschedule(aa.Scope,aa.Ticket,1);
+    Assert(moved.Ok);
+    AssertEq(moved.Ticket,aa.Ticket);
+    const due=a.AdvanceTo(1,8);
+    AssertEq(due.Events.Len(),1);
+    AssertEq(due.Events.Get(0).Scope,aa.Scope);
+    Assert(!a.Cancel(aa.Scope,aa.Ticket));
+    AssertEq(b.AdvanceTo(3,8).Events.Get(0).Scope,bb.Scope);
+    const constrained=tw.New("C-generation-1",1,2,16,2);
+    const c=constrained.ScheduleOnce("keep",1);
+    Assert(c.Ok);
+    AssertEq(constrained.Reschedule(c.Scope,c.Ticket,2).Code,"NodeCapacity");
+    AssertEq(constrained.AdvanceTo(1,2).Events.Get(0).Ticket,c.Ticket);
+}
+
+@Test fn PeriodicNodeExhaustionIsExplicit(){
+    const wheel=tw.New("bounded-generation",1,2,16,2);
+    const recurring=wheel.ScheduleFixedRate("periodic",1,1);
+    const once=wheel.ScheduleOnce("same bucket",1);
+    Assert(recurring.Ok&&once.Ok);
+    const result=wheel.AdvanceTo(2,2);
+    Assert(result.Ok&&result.Reached);
+    AssertEq(result.Events.Len(),2);
+    Assert(result.Events.Get(0).Retired);
+    AssertEq(result.Events.Get(0).Code,"NodeCapacity");
+    AssertEq(result.Events.Get(1).Ticket,once.Ticket);
+    AssertEq(wheel.Pending(),0);
+    AssertEq(wheel.Stats().ActiveNodes,0);
 }
