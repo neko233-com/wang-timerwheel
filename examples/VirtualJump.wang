@@ -1,4 +1,4 @@
-import "../src/lib.wang" as TimerWheel;
+import "../src/Lib.wang" as TimerWheel;
 fn main(){
     const w=TimerWheel.New("metric-wheel",1,32,512,8);
     for i in 0..32{

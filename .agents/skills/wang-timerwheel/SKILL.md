@@ -6,9 +6,9 @@ description: "Schedule deterministic bounded timing-wheel events with exact scop
 <!-- wang-library-agent-skill:v1 -->
 # wang-timerwheel
 
-- Package: wang-timerwheel, manifest version 0.1.0, entry src/lib.wang. Source revision: cf049b62b12fd1cb22058b91e278be4a120fe90b (exact reviewed source, not a release tag).
+- Package: wang-timerwheel, manifest version 0.1.0, entry src/Lib.wang. Historical reviewed source revision: cf049b62b12fd1cb22058b91e278be4a120fe90b (exact reviewed source, not a release tag).
 - No dependency aliases. Consume explicit Git source with a retained exact lock; example dependency descriptor: ExternalTimerWheel = { git = "https://github.com/neko233-com/wang-timerwheel", branch = "main" }. Use `import ExternalTimerWheel;`; this exact PascalCase dependency alias is distinct from the compiler-owned canonical `TimerWheel` import. Keep the existing distribution/package name `wang-timerwheel` and exact Git URL/commit. Verify resolved commit. Never silently update an existing lock.
-- Read README.md / README-CN.md and src/lib.wang before consumption. Current public API is intentionally a breaking source-level migration from the former scan-based Add/Cancel(id)/AdvanceTicks/AdvanceMs.
+- Read README.md / README-CN.md and src/Lib.wang before consumption. Current public API is intentionally a breaking source-level migration from the former scan-based Add/Cancel(id)/AdvanceTicks/AdvanceMs.
 
 ## Choose the API
 
@@ -26,3 +26,5 @@ description: "Schedule deterministic bounded timing-wheel events with exact scop
 ## Local validation
 
 - CWANG=0 wang check .; only affected tests/TimerWheel.test.wang --strict -j 1, --wbc and --native supported scope separately. CWANG=0 wang run examples/VirtualJump.wang. Never retry with hosted CWANG=1 or fake a native platform gate. Use tiny synthetic clocks and bounded actual events; never create huge files or one OS worker per timer.
+
+Canonical migration acceptance: Mac arm64 source VM compiler SHA-256 f8303db48a093b74e3ba1adf12b2ecd46d1b04853b11157df075572e2818b3c2, strict ownership zero and 8/8 targeted tests. No cross-platform/native rerun in this stage.

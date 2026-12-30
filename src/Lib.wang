@@ -68,7 +68,7 @@ pub class Wheel {
 
     }
 
-    fn child(parent:int32,digit:int32)->int32{
+    fn Child(parent:int32,digit:int32)->int32{
         var cursor=self.Nodes.Get(parent).First;
         while(cursor!=0){
             if(self.Nodes.Get(cursor).Digit==digit){
@@ -80,15 +80,15 @@ pub class Wheel {
 
     }
 
-    fn digit(due:int64,level:int32)->int32{
+    fn Digit(due:int64,level:int32)->int32{
         return (due/self.Powers.Get(level)%16) as int32;
     }
 
-    fn missingNodes(due:int64)->int32{
+    fn MissingNodes(due:int64)->int32{
         var current:int32=1;
         var level:int32=15;
         while(level>=0){
-            const next=self.child(current,self.digit(due,level));
+            const next=self.Child(current,self.Digit(due,level));
             if(next==0){
                 return level+1;
             }
@@ -99,7 +99,7 @@ pub class Wheel {
 
     }
 
-    fn makeNode(parent:int32,d:int32)->int32{
+    fn MakeNode(parent:int32,d:int32)->int32{
         var index:int32=0;
         if(self.FreeNode!=0){
             index=self.FreeNode;
@@ -107,7 +107,7 @@ pub class Wheel {
         }
         else{
             index=self.Nodes.Len();
-            self.Nodes.Push(emptyNode());
+            self.Nodes.Push(EmptyNode());
         }
         const current=self.Nodes.Get(index);
         const prior=self.Nodes.Get(parent).First;
@@ -128,14 +128,14 @@ pub class Wheel {
 
     }
 
-    fn bucket(due:int64)->int32{
+    fn Bucket(due:int64)->int32{
         var current:int32=1;
         var level:int32=15;
         while(level>=0){
-            const d=self.digit(due,level);
-            var next=self.child(current,d);
+            const d=self.Digit(due,level);
+            var next=self.Child(current,d);
             if(next==0){
-                next=self.makeNode(current,d);
+                next=self.MakeNode(current,d);
             }
             current=next;
             level-=1;
@@ -144,7 +144,7 @@ pub class Wheel {
 
     }
 
-    fn releaseBucket(index:int32){
+    fn ReleaseBucket(index:int32){
         var cursor=index;
         while(cursor>1){
             const n=self.Nodes.Get(cursor);
@@ -175,7 +175,7 @@ pub class Wheel {
 
     }
 
-    fn allocate()->int32{
+    fn Allocate()->int32{
         var index:int32=0;
         if(self.FreeTimer!=0){
             index=self.FreeTimer;
@@ -186,20 +186,20 @@ pub class Wheel {
                 return 0;
             }
             index=self.Timers.Len();
-            self.Timers.Push(emptyTimer());
+            self.Timers.Push(EmptyTimer());
 
         }
         const t=self.Timers.Get(index);
         t.Generation+=1;
-        t.Ticket=t.Generation*tokenBase()+(index as int64);
+        t.Ticket=t.Generation*TokenBase()+(index as int64);
         t.FreeNext=0;
         self.Active+=1;
         return index;
 
     }
 
-    fn link(index:int32,due:int64){
-        const pos=self.bucket(due);
+    fn Link(index:int32,due:int64){
+        const pos=self.Bucket(due);
         const b=self.Nodes.Get(pos);
         const t=self.Timers.Get(index);
         const previous=b.Tail;
@@ -217,7 +217,7 @@ pub class Wheel {
 
     }
 
-    fn unlink(index:int32){
+    fn Unlink(index:int32){
         const t=self.Timers.Get(index);
         const pos=t.Bucket;
         const prev=t.Previous;
@@ -238,11 +238,11 @@ pub class Wheel {
         t.Bucket=0;
         t.Next=0;
         t.Previous=0;
-        self.releaseBucket(pos);
+        self.ReleaseBucket(pos);
 
     }
 
-    fn retire(index:int32){
+    fn Retire(index:int32){
         const t=self.Timers.Get(index);
         t.Ticket=0;
         t.Label="";
@@ -250,7 +250,7 @@ pub class Wheel {
         t.Period=0;
         t.Mode=0;
         self.Active-=1;
-        if(t.Generation<maxGeneration()){
+        if(t.Generation<MaxGeneration()){
             t.FreeNext=self.FreeTimer;
             self.FreeTimer=index;
         }
@@ -260,32 +260,32 @@ pub class Wheel {
 
     }
 
-    fn schedule(label:string,delayTicks:int64,periodTicks:int64,mode:int32)->ScheduleResult{
+    fn Schedule(label:string,delayTicks:int64,periodTicks:int64,mode:int32)->ScheduleResult{
         if(!self.Valid){
-            return rejected("InvalidConfiguration");
+            return Rejected("InvalidConfiguration");
         }
         if(label==""||label.Len()>256||label.AsBytes().Len()>256||delayTicks<=0||mode<0||mode>2||((mode==0)&&(periodTicks!=0))||((mode!=0)&&(periodTicks<=0))){
-            return rejected("InvalidTimer");
+            return Rejected("InvalidTimer");
         }
-        if(delayTicks>maxTick()-self.Observed){
-            return rejected("TickOverflow");
+        if(delayTicks>MaxTick()-self.Observed){
+            return Rejected("TickOverflow");
         }
         if(self.Active>=self.MaxPending){
-            return rejected("PendingCapacity");
+            return Rejected("PendingCapacity");
         }
         const due=self.Observed+delayTicks;
-        if(self.missingNodes(due)>self.MaxNodes-self.OccupiedNodes){
-            return rejected("NodeCapacity");
+        if(self.MissingNodes(due)>self.MaxNodes-self.OccupiedNodes){
+            return Rejected("NodeCapacity");
         }
-        const index=self.allocate();
+        const index=self.Allocate();
         if(index==0){
-            return rejected("TicketCapacity");
+            return Rejected("TicketCapacity");
         }
         const t=self.Timers.Get(index);
         t.Label=label;
         t.Period=periodTicks;
         t.Mode=mode;
-        self.link(index,due);
+        self.Link(index,due);
         return new ScheduleResult{
             Ok:true,Code:"Scheduled",Scope:self.Scope,Ticket:t.Ticket,DueTick:due
         };
@@ -294,22 +294,22 @@ pub class Wheel {
 
     // @api Schedule one event on the caller-supplied monotonic tick clock.
     pub fn ScheduleOnce(label:string,delayTicks:int64)->ScheduleResult{
-        return self.schedule(label,delayTicks,0,0);
+        return self.Schedule(label,delayTicks,0,0);
     }
     // @api Repeat at the scheduled cadence; drain missed periods in bounded batches.
     pub fn ScheduleFixedRate(label:string,delayTicks:int64,periodTicks:int64)->ScheduleResult{
-        return self.schedule(label,delayTicks,periodTicks,1);
+        return self.Schedule(label,delayTicks,periodTicks,1);
     }
     // @api Repeat from the AdvanceTo observation tick, not the previous due tick.
     pub fn ScheduleFixedDelay(label:string,delayTicks:int64,periodTicks:int64)->ScheduleResult{
-        return self.schedule(label,delayTicks,periodTicks,2);
+        return self.Schedule(label,delayTicks,periodTicks,2);
     }
 
-    fn findTicket(scope:string,ticket:int64)->int32{
+    fn FindTicket(scope:string,ticket:int64)->int32{
         if(!self.Valid||scope!=self.Scope||ticket<=0){
             return 0;
         }
-        const index=(ticket%tokenBase()) as int32;
+        const index=(ticket%TokenBase()) as int32;
         if(index<=0||index>=self.Timers.Len()||self.Timers.Get(index).Ticket!=ticket){
             return 0;
         }
@@ -318,26 +318,26 @@ pub class Wheel {
     }
     // @api Cancel an exact caller-scoped generation ticket.
     pub fn Cancel(scope:string,ticket:int64)->bool{
-        const index=self.findTicket(scope,ticket);
+        const index=self.FindTicket(scope,ticket);
         if(index==0){
             return false;
         }
-        self.unlink(index);
-        self.retire(index);
+        self.Unlink(index);
+        self.Retire(index);
         return true;
 
     }
     // @api Move a live timer relative to the current observation, retaining its mode and ticket.
     pub fn Reschedule(scope:string,ticket:int64,delayTicks:int64)->ScheduleResult{
-        const index=self.findTicket(scope,ticket);
+        const index=self.FindTicket(scope,ticket);
         if(index==0){
-            return rejected("StaleOrForeignTicket");
+            return Rejected("StaleOrForeignTicket");
         }
         if(delayTicks<=0){
-            return rejected("InvalidTimer");
+            return Rejected("InvalidTimer");
         }
-        if(delayTicks>maxTick()-self.Observed){
-            return rejected("TickOverflow");
+        if(delayTicks>MaxTick()-self.Observed){
+            return Rejected("TickOverflow");
         }
         const due=self.Observed+delayTicks;
         if(self.Timers.Get(index).Due==due){
@@ -346,18 +346,18 @@ pub class Wheel {
             };
         }
         // Conservative admission before mutation; old path cleanup can only free space.
-        if(self.missingNodes(due)>self.MaxNodes-self.OccupiedNodes){
-            return rejected("NodeCapacity");
+        if(self.MissingNodes(due)>self.MaxNodes-self.OccupiedNodes){
+            return Rejected("NodeCapacity");
         }
-        self.unlink(index);
-        self.link(index,due);
+        self.Unlink(index);
+        self.Link(index,due);
         return new ScheduleResult{
             Ok:true,Code:"Rescheduled",Scope:self.Scope,Ticket:ticket,DueTick:due
         };
 
     }
 
-    fn minimum()->int32{
+    fn Minimum()->int32{
         if(self.Active==0){
             return 0;
         }
@@ -394,7 +394,7 @@ pub class Wheel {
         self.AdvanceProbes=0;
         var count:int32=0;
         while(count<maxEvents){
-            const index=self.minimum();
+            const index=self.Minimum();
             if(index==0||self.Timers.Get(index).Due>targetTick){
                 self.Frontier=targetTick;
                 return new DrainResult{
@@ -407,7 +407,7 @@ pub class Wheel {
             const label=t.Label;
             const mode=t.Mode;
             const period=t.Period;
-            self.unlink(index);
+            self.Unlink(index);
             self.Frontier=due;
             var retired=true;
             var nextDue:int64=-1;
@@ -417,16 +417,16 @@ pub class Wheel {
                 if(mode==2){
                     base=targetTick;
                 }
-                if(period>maxTick()-base){
+                if(period>MaxTick()-base){
                     code="TickOverflow";
                 }
                 else{
                     const next=base+period;
-                    if(self.missingNodes(next)>self.MaxNodes-self.OccupiedNodes){
+                    if(self.MissingNodes(next)>self.MaxNodes-self.OccupiedNodes){
                         code="NodeCapacity";
                     }
                     else{
-                        self.link(index,next);
+                        self.Link(index,next);
                         nextDue=next;
                         retired=false;
                     }
@@ -434,7 +434,7 @@ pub class Wheel {
 
             }
             if(retired){
-                self.retire(index);
+                self.Retire(index);
             }
             events.Push(new FiredTimer{
                 Scope:self.Scope,Ticket:ticket,Label:label,DueTick:due,ObservedTick:targetTick,NextDueTick:nextDue,Retired:retired,Code:code
@@ -442,7 +442,7 @@ pub class Wheel {
             count+=1;
 
         }
-        const next=self.minimum();
+        const next=self.Minimum();
         if(next==0||self.Timers.Get(next).Due>targetTick){
             self.Frontier=targetTick;
             return new DrainResult{
@@ -501,21 +501,21 @@ pub class WheelStats {
     ObservedTick:int64;
 
 }
-fn maxTick()->int64{
+fn MaxTick()->int64{
     return 9223372036854775807;
 }
-fn tokenBase()->int64{
+fn TokenBase()->int64{
     return 2147483648;
 }
-fn maxGeneration()->int64{
+fn MaxGeneration()->int64{
     return 4294967295;
 }
-fn emptyNode()->RadixNode{
+fn EmptyNode()->RadixNode{
     return new RadixNode{
         Parent:0,Digit:0,First:0,Next:0,Previous:0,Head:0,Tail:0,FreeNext:0
     };
 }
-fn emptyTimer()->TimerSlot{
+fn EmptyTimer()->TimerSlot{
     return new TimerSlot{
         Ticket:0,Generation:0,Label:"",Due:0,Period:0,Mode:0,Bucket:0,Next:0,Previous:0,FreeNext:0
     };
@@ -523,10 +523,10 @@ fn emptyTimer()->TimerSlot{
 // @api Create a lazy single-owner wheel. | 创建惰性单所有者时间轮。
 pub fn New(scope:string,tickMs:int64,maxPending:int32,maxNodes:int32,maxBatch:int32)->Wheel {
     var nodes:List<RadixNode> = List.New();
-    nodes.Push(emptyNode());
-    nodes.Push(emptyNode());
+    nodes.Push(EmptyNode());
+    nodes.Push(EmptyNode());
     var timers:List<TimerSlot> = List.New();
-    timers.Push(emptyTimer());
+    timers.Push(EmptyTimer());
     var powers:List<int64> = List.New();
     var power:int64=1;
     for i in 0..16 {
@@ -545,7 +545,7 @@ pub fn New(scope:string,tickMs:int64,maxPending:int32,maxNodes:int32,maxBatch:in
     };
 }
 
-fn rejected(code:string)->ScheduleResult{
+fn Rejected(code:string)->ScheduleResult{
     return new ScheduleResult{
         Ok:false,Code:code,Scope:"",Ticket:0,DueTick:0
     };

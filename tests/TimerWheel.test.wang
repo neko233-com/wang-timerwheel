@@ -1,4 +1,4 @@
-import "../src/lib.wang" as TimerWheel;
+import "../src/Lib.wang" as TimerWheel;
 @Test fn DueOrderAndCancellation(){
     const wheel=TimerWheel.New("test-scope",100,32,512,8);
     Assert(wheel.Stats().Valid);
