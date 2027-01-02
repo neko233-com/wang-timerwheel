@@ -327,6 +327,27 @@ pub class Wheel {
         return true;
 
     }
+    // @api Read one exact live ticket without advancing, draining or changing its order.
+    pub fn InspectTicket(scope:string,ticket:int64)->TicketSnapshot{
+        if(!self.Valid){
+            return new TicketSnapshot{
+                Ok:false,Code:"InvalidConfiguration",Label:"",DueTick:-1,PeriodTicks:0,Mode:"",ObservedTick:self.Observed,DueAtObserved:false
+            };
+        }
+        const index=self.FindTicket(scope,ticket);
+        if(index==0){
+            return new TicketSnapshot{
+                Ok:false,Code:"StaleOrForeignTicket",Label:"",DueTick:-1,PeriodTicks:0,Mode:"",ObservedTick:self.Observed,DueAtObserved:false
+            };
+        }
+        const timer=self.Timers.Get(index);
+        var mode="Once";
+        if(timer.Mode==1){ mode="FixedRate"; }
+        if(timer.Mode==2){ mode="FixedDelay"; }
+        return new TicketSnapshot{
+            Ok:true,Code:"Live",Label:timer.Label,DueTick:timer.Due,PeriodTicks:timer.Period,Mode:mode,ObservedTick:self.Observed,DueAtObserved:timer.Due<=self.Observed
+        };
+    }
     // @api Move a live timer relative to the current observation, retaining its mode and ticket.
     pub fn Reschedule(scope:string,ticket:int64,delayTicks:int64)->ScheduleResult{
         const index=self.FindTicket(scope,ticket);
@@ -476,6 +497,18 @@ pub class Wheel {
 
     }
 }
+// Detached scalar snapshot of a live scoped ticket; no owner or pool reference.
+pub class TicketSnapshot {
+    Ok:bool;
+    Code:string;
+    Label:string;
+    DueTick:int64;
+    PeriodTicks:int64;
+    Mode:string;
+    ObservedTick:int64;
+    DueAtObserved:bool;
+}
+
 // Detached snapshot; it carries no cancellation ticket or mutable wheel reference.
 pub class DeadlineResult {
     Ok:bool;
